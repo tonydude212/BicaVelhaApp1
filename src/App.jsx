@@ -54,12 +54,11 @@ async function apiGet() {
 
 async function apiPost(body) {
   try {
-    await fetch(WEB_APP_URL, { 
+    const response = await fetch(WEB_APP_URL, { 
       method: "POST", 
-      mode: "no-cors", 
-      headers: { "Content-Type": "text/plain" },
       body: JSON.stringify(body) 
     });
+    return await response.json();
   } catch(_) {}
 }
 
@@ -150,11 +149,11 @@ export default function App() {
     if (WEB_APP_URL==="COLA_AQUI_O_TEU_URL") { setLoading(false); return; }
     apiGet()
       .then(res=>{
-        if (res.status !== "success") return;
-        const d = res.data; 
-        if (d.users?.length)  setUsers(d.users);
-        if (d.inventory)      setInventory(d.inventory);
-        if (d.tasks?.length)  setTasks(d.tasks);
+        if (!res || !res.ok) return;
+        if (res.users?.length)  setUsers(res.users);
+        if (res.inventory)      setInventory(res.inventory);
+        if (res.tasks?.length)  setTasks(res.tasks);
+        if (res.ponto)          setPunchRecords(res.ponto);
       })
       .catch(()=>{})
       .finally(()=>setLoading(false));
@@ -210,15 +209,20 @@ export default function App() {
 
   // ── tasks ──────────────────────────────────────────────────────────────────
   const toggleTask=(id)=>{
-    const updated=tasks.map(t=>t.id===id?{...t,done:!t.done}:t);
-    setTasks(updated); showToast();
-    apiPost({action:"tarefas_update", tasks: updated});
+    const taskToToggle = tasks.find(t => t.id === id);
+    if (!taskToToggle) return;
+    
+    const nextDoneState = !taskToToggle.done;
+    const updated = tasks.map(t => t.id === id ? { ...t, done: nextDoneState } : t);
+    setTasks(updated); 
+    showToast();
+    
+    apiPost({ action: "fecho_toggle", id: id, done: nextDoneState });
     
     const pct=updated.filter(t=>t.done).length/updated.length;
     if (pct===1&&!celebrated){
       setCelebrated(true);
       launchConfetti();
-      apiPost({action:"fecho", userName: currentUser.name, progress: 100});
     }
     if (pct<1) setCelebrated(false);
   };
@@ -226,16 +230,16 @@ export default function App() {
   const addTask=()=>{
     if (!newTaskLabel.trim()) return;
     const id=idRef.current++;
-    const updated = [...tasks,{id,label:newTaskLabel.trim(),done:false}];
-    setTasks(updated);
+    setTasks(prev => [...prev, { id, label: newTaskLabel.trim(), done: false }]);
+    const labelSent = newTaskLabel.trim();
     setNewTaskLabel(""); setCelebrated(false); showToast();
-    apiPost({action:"tarefas_update", tasks: updated});
+    apiPost({ action: "task_add", label: labelSent });
   };
   
   const removeTask=(id)=>{ 
-    const updated = tasks.filter(t=>t.id!==id);
-    setTasks(updated); showToast(); 
-    apiPost({action:"tarefas_update", tasks: updated}); 
+    setTasks(prev => prev.filter(t => t.id !== id)); 
+    showToast(); 
+    apiPost({ action: "task_remove", id: id }); 
   };
   
   const saveEditTask=()=>{
@@ -243,7 +247,7 @@ export default function App() {
     const updated = tasks.map(t=>t.id===editingTask.id?{...t,label:editingTask.label}:t);
     setTasks(updated);
     setEditingTask(null); showToast();
-    apiPost({action:"tarefas_update", tasks: updated});
+    apiPost({ action: "task_update", id: editingTask.id, label: editingTask.label });
   };
 
   // ── user management ────────────────────────────────────────────────────────
@@ -253,14 +257,19 @@ export default function App() {
     const avatar=newUserName.trim().substring(0,2).toUpperCase();
     setUsers(u=>[...u,{id,name:newUserName.trim(),role:newUserRole,pin:newUserPin,avatar}]);
     showToast();
-    apiPost({action:"user_add",user: {id,name:newUserName.trim(),role:newUserRole,pin:newUserPin,avatar}});
+    apiPost({
+      action: "user_add",
+      name: newUserName.trim(),
+      role: newUserRole,
+      pin: newUserPin
+    });
     setShowAddUser(false);
     setNewUserName("");setNewUserRole("staff");setNewUserPin("");setNewUserPinC("");setNewUserStep(1);
   };
   const removeUser=(id)=>{
     if (id===currentUser.id) return;
     setUsers(u=>u.filter(x=>x.id!==id)); showToast();
-    apiPost({action:"user_remove",userId: id});
+    apiPost({ action: "user_remove", id: id });
   };
   const confirmChangePIN=(confirmedPin)=>{
     const p=confirmedPin||newPinConfirm;
@@ -268,7 +277,7 @@ export default function App() {
     setUsers(u=>u.map(x=>x.id===currentUser.id?{...x,pin:newPin}:x));
     setCurrentUser(u=>({...u,pin:newPin}));
     showToast();
-    apiPost({action:"user_update_pin",userId:currentUser.id,newPin:newPin});
+    apiPost({ action: "user_update_pin", id: currentUser.id, pin: newPin });
     setShowChangePIN(false); setNewPin(""); setNewPinConfirm(""); setPinStep(1);
   };
 
